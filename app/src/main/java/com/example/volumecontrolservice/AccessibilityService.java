@@ -3,6 +3,7 @@ package com.example.volumecontrolservice;
 import static android.media.AudioManager.STREAM_MUSIC;
 import static android.view.KeyEvent.ACTION_DOWN;
 import static android.view.KeyEvent.ACTION_UP;
+import static android.view.KeyEvent.KEYCODE_BACK;
 import static android.view.KeyEvent.KEYCODE_DPAD_CENTER;
 import static android.view.KeyEvent.KEYCODE_DPAD_DOWN;
 import static android.view.KeyEvent.KEYCODE_DPAD_LEFT;
@@ -32,6 +33,11 @@ public class AccessibilityService extends android.accessibilityservice.Accessibi
     private Handler mLongPressHandler;
     private AudioManager audioManager;
     private boolean eatLongPressActionUp;
+    // The overlay dialog never gets input focus on Fire OS, so its
+    // setOnKeyListener never fires. The service sees every key event first,
+    // so the volume keys are handled here instead.
+    private Dialog volumeDialog;
+    private ProgressBar volumeProgress;
 
     @Override
     protected void onServiceConnected() {
@@ -56,6 +62,45 @@ public class AccessibilityService extends android.accessibilityservice.Accessibi
     private boolean handleKeyEvent(KeyEvent event) {
         int action = event.getAction();
         int keyCode = event.getKeyCode();
+        if (volumeDialog != null) {
+            if (keyCode == KEYCODE_DPAD_UP || keyCode == KEYCODE_DPAD_RIGHT) {
+                if (action == ACTION_DOWN) {
+                    Log.i(TAG, "yolo dialog volume up");
+                    increaseVolume();
+                    volumeProgress.setProgress(audioManager.getStreamVolume(STREAM_MUSIC));
+                }
+                return true;
+            }
+            if (keyCode == KEYCODE_DPAD_DOWN || keyCode == KEYCODE_DPAD_LEFT) {
+                if (action == ACTION_DOWN) {
+                    Log.i(TAG, "yolo dialog volume down");
+                    reduceVolume();
+                    volumeProgress.setProgress(audioManager.getStreamVolume(STREAM_MUSIC));
+                }
+                return true;
+            }
+            if (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
+                if (action == ACTION_DOWN) {
+                    if (keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
+                        Log.i(TAG, "yolo physical volume up key");
+                        increaseVolume();
+                    } else {
+                        Log.i(TAG, "yolo physical volume down key");
+                        reduceVolume();
+                    }
+                    volumeProgress.setProgress(audioManager.getStreamVolume(STREAM_MUSIC));
+                }
+                return true;
+            }
+            if (keyCode == KEYCODE_BACK) {
+                volumeDialog.cancel();
+                return true;
+            }
+        }
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
+            // diagnostic: does Fire OS deliver physical volume keys to the service at all?
+            Log.i(TAG, "yolo physical volume key seen (no dialog), code=" + keyCode);
+        }
         if (keyCode == KEYCODE_DPAD_CENTER) {
             switch (action) {
                 case ACTION_DOWN:
@@ -109,10 +154,16 @@ public class AccessibilityService extends android.accessibilityservice.Accessibi
             dialog.setContentView(R.layout.volume_control);
             dialog.getWindow().setBackgroundDrawableResource(android.R.color.background_dark);
             dialog.setCancelable(true);
-            ProgressBar volumeProgress = dialog.findViewById(R.id.volume_progress);
             dialog.findViewById(R.id.close).setOnClickListener(v -> dialog.cancel());
-            volumeProgress.setMax(audioManager.getStreamMaxVolume(STREAM_MUSIC));
-            volumeProgress.setProgress(audioManager.getStreamVolume(STREAM_MUSIC));
+            ProgressBar progress = dialog.findViewById(R.id.volume_progress);
+            progress.setMax(audioManager.getStreamMaxVolume(STREAM_MUSIC));
+            progress.setProgress(audioManager.getStreamVolume(STREAM_MUSIC));
+            volumeDialog = dialog;
+            volumeProgress = progress;
+            dialog.setOnCancelListener(d -> {
+                volumeDialog = null;
+                volumeProgress = null;
+            });
             dialog.setOnKeyListener((dialog1, keyCode, event) -> {
                 int action = event.getAction();
                 if (keyCode == KEYCODE_DPAD_LEFT || keyCode == KEYCODE_DPAD_DOWN) {
